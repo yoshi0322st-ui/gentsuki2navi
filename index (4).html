@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="原付2種ナビ">
+<meta name="theme-color" content="#1d4e9e">
+<title>原付2種ナビ</title>
+<style>
+/* 原付2種ナビ
+   VOICE: 道具。落ち着いて、走行中でも一目で読める
+   IDEA: 日本の一般道の青い案内標識
+   COLOUR: 標識の青 / 白 / 注意の黄。自動車専用道路の緑は「警告」にだけ使う
+   LAYOUT: 地図全面、上に出発地・目的地、下にルートシート */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#10161f);--ink:light-dark(#101820,#e9eef5);--sub:light-dark(#5a6573,#9aa6b4);
+ --line:light-dark(#dde3ea,#2a3442);--blue:#1d4e9e;--blue2:light-dark(#e8eef9,#1a2a45);--warn:#f2c230;--danger:#c0392b;--motor:#1e7b4a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow:hidden}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px}
+button.pri{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700}
+button:focus-visible,input:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
+input{font:inherit;font-size:16px;min-height:44px;width:100%;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);color:var(--ink)}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;inset:0}
+#top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;background:var(--blue);color:#fff;z-index:5;box-shadow:0 2px 10px #0004}
+#top .row{display:grid;grid-template-columns:3.2em minmax(0,1fr) auto;gap:8px;align-items:center;margin-top:6px}
+#top .lbl{font-size:13px;font-weight:700;opacity:.9}
+#top .pac{background:#fff;border-radius:10px;color:#101820}
+#top .pac gmp-place-autocomplete,#top .pac gmp-basic-place-autocomplete{width:100%;color-scheme:light}
+#top button{min-height:40px;padding:0 10px;background:#ffffff22;color:#fff;border-color:#ffffff55;font-size:14px}
+#top .brand{display:flex;justify-content:space-between;align-items:center;font-weight:800;letter-spacing:.02em}
+#top .brand small{font-weight:500;opacity:.85;font-size:12px}
+#originFixed{background:#fff;color:#101820;border-radius:10px;min-height:44px;display:flex;align-items:center;padding:0 12px;font-size:15px}
+#banner{position:fixed;left:10px;right:10px;z-index:6;background:#0f2f66;color:#fff;border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;box-shadow:0 6px 20px #0005}
+#banner .d{font-size:28px;font-weight:800;white-space:nowrap}
+#banner .t{font-size:17px;font-weight:700;line-height:1.3}
+#banner.off{background:var(--danger)}
+</style>
+<div id="map"></div>
+<header id="top">
+ <div class="brand"><span>原付2種ナビ <small>自動車専用道路を通らない</small></span><button id="btnSettings" aria-label="設定">設定</button></div>
+ <div class="row"><span class="lbl">出発</span><div id="originBox"><div id="originFixed">現在地</div><div id="originPac" class="pac hide"></div></div><button id="btnOriginMode">検索</button></div>
+ <div class="row"><span class="lbl">目的地</span><div id="destPac" class="pac"></div><button id="btnRoute" class="pri" style="background:var(--warn);color:#101820;border-color:var(--warn)">ルート</button></div>
+</header>
+<div id="banner" class="hide"><div class="d" id="bnDist"></div><div class="t" id="bnText"></div></div>
+
+<style>
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-radius:18px 18px 0 0;box-shadow:0 -4px 18px #0003;max-height:46vh;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);transition:max-height .25s}
+#sheet.min{max-height:118px}
+#grab{height:22px;display:grid;place-items:center;cursor:pointer}#grab::before{content:"";width:44px;height:5px;border-radius:3px;background:var(--line)}
+#sum{padding:0 16px 10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center}
+#sum .big{font-size:24px;font-weight:800;white-space:nowrap}
+#sum .sub{color:var(--sub);font-size:14px}
+#actions{display:flex;gap:8px;flex-wrap:wrap}
+#check{margin:0 16px 8px;padding:8px 12px;border-radius:10px;font-size:14px}
+#check.ok{background:var(--blue2)}#check.ng{background:#fde8e6;color:#7a1d12}
+#steps{list-style:none;margin:0;padding:0 8px 12px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#steps li{display:grid;grid-template-columns:2.2em minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 8px;border-top:1px solid var(--line)}
+#steps .n{width:2em;height:2em;border-radius:6px;background:var(--blue);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
+#steps .n.hw{background:var(--motor)}
+#steps .ins{font-size:15px}#steps .rd{color:var(--sub);font-size:13px}
+#steps .km{font-size:13px;color:var(--sub);white-space:nowrap;text-align:right}
+#steps button{min-height:36px;font-size:13px;padding:0 10px;margin-top:4px}
+#msg{padding:6px 16px 12px;color:var(--sub);font-size:14px}
+</style>
+<section id="sheet" class="min">
+ <div id="grab" role="button" aria-label="シートを開閉"></div>
+ <div id="sum"><div><div class="big" id="sumBig">ルート未検索</div><div class="sub" id="sumSub">目的地を検索して「ルート」を押してください</div></div>
+  <div id="actions"><button id="btnFollow">追従</button></div></div>
+ <div id="check" class="hide"></div>
+ <ol id="steps"></ol>
+ <div id="msg">ルート検索：OpenStreetMap＋Valhalla（原付モード）／地図：Google</div>
+</section>
+
+<style>
+.modal{position:fixed;inset:0;z-index:20;background:#000a;display:grid;place-items:center;padding:16px}
+.card{background:var(--bg);border-radius:16px;padding:20px;width:min(520px,100%);max-height:90vh;overflow-y:auto}
+.card h2{margin:0 0 8px;font-size:20px}.card p{margin:8px 0;color:var(--sub);font-size:14px}
+.card .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+#sv{position:fixed;inset:0;z-index:15;background:#000}
+#svPano{position:absolute;inset:0}
+#svBar{position:absolute;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 10px);display:flex;gap:8px;align-items:center;z-index:2}
+#svBar .t{flex:1;background:#000b;color:#fff;border-radius:10px;padding:8px 12px;font-size:14px}
+#svBar button{background:#fff;color:#101820}
+#diag{position:fixed;left:10px;right:10px;z-index:12;background:var(--bg);color:var(--ink);border:2px solid var(--blue);border-radius:14px;padding:12px 14px;box-shadow:0 6px 20px #0004;font-size:14px;max-height:60vh;overflow-y:auto}
+#diag h3{margin:0 0 6px;font-size:16px}
+#diag ul{list-style:none;margin:0;padding:0}
+#diag li{display:grid;grid-template-columns:1.6em 6.5em minmax(0,1fr);gap:4px;padding:4px 0;border-top:1px solid var(--line)}
+#diag .v{overflow-wrap:anywhere}
+#diag .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#diag pre{white-space:pre-wrap;font-size:12px;margin:6px 0 0;color:var(--sub);overflow-wrap:anywhere}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:140px;z-index:30;background:#101820;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;max-width:90vw}
+</style>
+<div id="keyModal" class="modal hide"><div class="card">
+ <h2>Google Maps APIキー</h2>
+ <p>地図・場所検索・ストリートビューに使います。キーはこのiPhoneのブラウザ内にだけ保存されます。</p>
+ <input id="keyInput" placeholder="AIza..." autocomplete="off" autocapitalize="off" spellcheck="false">
+ <p>最高速度（ルート計算用・km/h）</p>
+ <input id="spdInput" type="number" min="30" max="60" step="5" value="60">
+ <div class="btns"><button id="keyCancel">閉じる</button><button id="keySave" class="pri">保存して読み込み</button></div>
+</div></div>
+<div id="sv" class="hide"><div id="svPano"></div><div id="svBar"><div class="t" id="svText"></div><button id="svClose">閉じる</button></div></div>
+<div id="diag" class="hide"><h3>状態チェック</h3><ul id="diagList"></ul><pre id="diagLog"></pre>
+ <div class="btns"><button id="diagCopy">内容をコピー</button><button id="diagKey">キーを入れ直す</button><button id="diagClose" class="pri">閉じる</button></div></div>
+<div id="toast" class="hide"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let toastT;const toast=(m,ms=3500)=>{const t=$('toast');t.textContent=m;t.classList.remove('hide');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add('hide'),ms)};
+
+// ---------- 状態チェック ----------
+const ST={key:['…','確認中'],maps:['…','未読み込み'],places:['…','未読み込み'],sv:['…','未読み込み'],gps:['…','確認中'],route:['…','ルート未検索']};
+const STN={key:'APIキー',maps:'地図',places:'場所検索',sv:'ストリートビュー',gps:'位置情報',route:'ルート検索'};
+const logs=[];
+function renderDiag(){
+ $('diagList').innerHTML=Object.keys(ST).map(k=>`<li><span>${ST[k][0]}</span><b>${STN[k]}</b><span class="v">${esc(ST[k][1])}</span></li>`).join('');
+ $('diagLog').textContent=logs.slice(-8).join('\n');
+ $('diag').style.top=($('top').offsetHeight+8)+'px';
+}
+function setSt(k,ok,text){ST[k]=[ok===true?'✅':ok===false?'❌':'…',text];renderDiag();if(ok===false)$('diag').classList.remove('hide')}
+function log(m){logs.push(new Date().toLocaleTimeString('ja-JP')+' '+m);renderDiag()}
+window.addEventListener('error',e=>{log('エラー: '+(e.message||e.type)+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''));$('diag').classList.remove('hide')});
+window.addEventListener('unhandledrejection',e=>{log('エラー: '+(e.reason&&e.reason.message||e.reason));$('diag').classList.remove('hide')});
+const origWarn=console.error;console.error=(...a)=>{try{const s=a.map(x=>x&&x.message||String(x)).join(' ');if(/Google Maps|API|Error/i.test(s))log(s.slice(0,240))}catch(e){}origWarn.apply(console,a)};
+const withTimeout=(p,ms,what)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(what+'が'+ms/1000+'秒以内に読み込まれませんでした')),ms))]);
+
+const S={map:null,me:null,meMarker:null,acc:null,origin:null,originMode:'gps',dest:null,destMarker:null,route:null,line:null,lineBg:null,follow:true,stepMarker:null,sv:null};
+
+// ---------- Google Maps 読み込み ----------
+function loadGoogle(key){
+ (g=>{var h,a,k,p="The Google Maps JavaScript API",c="google",l="importLibrary",q="__ib__",m=document,b=window;b=b[c]||(b[c]={});var d=b.maps||(b.maps={}),r=new Set,e=new URLSearchParams,u=()=>h||(h=new Promise(async(f,n)=>{await (a=m.createElement("script"));e.set("libraries",[...r]+"");for(k in g)e.set(k.replace(/[A-Z]/g,t=>"_"+t[0].toLowerCase()),g[k]);e.set("callback",c+".maps."+q);a.src=`https://maps.${c}apis.com/maps/api/js?`+e;d[q]=f;a.onerror=()=>h=n(Error(p+" could not load."));a.nonce=m.querySelector("script[nonce]")?.nonce||"";m.head.append(a)}));d[l]?console.warn(p+" only loads once. Ignoring:",g):d[l]=(f,...n)=>r.add(f)&&u().then(()=>d[l](f,...n))})({key,v:"weekly",language:"ja",region:"JP"});
+}
+window.gm_authFailure=()=>{
+ setSt('maps',false,'Googleがキーを拒否しました。考えられる原因：①請求先アカウント未登録 ②Maps JavaScript APIが無効 ③キーのウェブサイト制限が「'+location.origin+'/*」と一致しない');
+ log('gm_authFailure（現在のURL: '+location.href+'）');
+};
+
+async function init(){
+ renderDiag();$('diag').classList.remove('hide');
+ checkGpsPermission();
+ const key=store.get('g2.key','');
+ if(!key){setSt('key',false,'未保存です。「キーを入れ直す」から保存してください');openKey();return}
+ setSt('key',true,'保存済み（'+key.slice(0,6)+'…'+key.slice(-4)+'、'+key.length+'文字）');
+ if(!/^AIza[0-9A-Za-z_-]{35}$/.test(key))setSt('key',false,'形式がGoogleのAPIキーと違います（AIzaで始まる39文字のはず）。前後の空白や改行が入っていないか確認してください');
+ setSt('maps',null,'読み込み中…');
+ try{
+  loadGoogle(key);
+  const {Map}=await withTimeout(google.maps.importLibrary('maps'),15000,'Google Maps');
+  S.map=new Map($('map'),{center:{lat:34.70,lng:135.50},zoom:12,disableDefaultUI:true,zoomControl:true,gestureHandling:'greedy',clickableIcons:false});
+  S.map.addListener('dragstart',()=>setFollow(false));
+  S.map.addListener('contextmenu',e=>setDest(e.latLng.toJSON(),'地図で選んだ地点'));
+  google.maps.event.addListenerOnce(S.map,'tilesloaded',()=>{if(ST.maps[0]!=='❌'){setSt('maps',true,'表示できました');autoCloseDiag()}});
+  setSt('maps',null,'スクリプト読み込み済み・地図タイル待ち…');
+ }catch(e){setSt('maps',false,e.message+'（通信状況、またはSafariのコンテンツブロッカーを確認してください）');return}
+ try{
+  await withTimeout(google.maps.importLibrary('places'),15000,'場所検索');
+  makePac('destPac',p=>setDest(p.loc,p.name));
+  makePac('originPac',p=>{S.origin=p.loc;S.originName=p.name;toast('出発地：'+p.name)});
+  setSt('places',true,'使えます（検索結果が出ない場合はPlaces API (New)が有効か確認）');
+ }catch(e){setSt('places',false,e.message+'。地図の長押しで目的地を指定できます')}
+ try{await withTimeout(google.maps.importLibrary('streetView'),15000,'ストリートビュー');setSt('sv',true,'使えます')}
+ catch(e){setSt('sv',false,e.message)}
+ startGps();
+ const last=store.get('g2.lastRoute',null);
+ if(last&&last.shape){S.dest=last.dest;S.destName=last.destName;drawRoute(last,false)}
+}
+function autoCloseDiag(){setTimeout(()=>{if(!Object.values(ST).some(v=>v[0]==='❌'))$('diag').classList.add('hide')},4000)}
+const GPS_HELP='iPhoneの設定で次の3か所を確認してください：①プライバシーとセキュリティ→位置情報サービス→Safari Webサイト→「使用中のみ」 ②アプリ→Safari→位置情報→「確認」か「許可」 ③このページで「ぁあ」→Webサイトの設定→位置情報→「許可」。変更後はページを再読み込み';
+async function checkGpsPermission(){
+ if(!navigator.geolocation){setSt('gps',false,'このブラウザは位置情報に対応していません');return}
+ if(!window.isSecureContext){setSt('gps',false,'https:// で開いていないため使えません');return}
+ try{const p=await navigator.permissions.query({name:'geolocation'});
+  const show=()=>setSt('gps',p.state==='denied'?false:null,p.state==='granted'?'許可済み・取得待ち…':p.state==='denied'?'拒否されています。'+GPS_HELP:'まだ聞かれていません（地図の読み込み後に確認が出ます）');
+  show();p.onchange=show;
+ }catch(e){setSt('gps',null,'取得待ち…')}
+}
+
+function makePac(boxId,onPick){
+ const P=google.maps.places;
+ const el=new P.PlaceAutocompleteElement({includedRegionCodes:['jp']});
+ el.setAttribute('placeholder','場所を検索');
+ $(boxId).appendChild(el);
+ const handle=async place=>{
+  await place.fetchFields({fields:['displayName','formattedAddress','location']});
+  onPick({loc:place.location.toJSON(),name:place.displayName||place.formattedAddress});
+ };
+ el.addEventListener('gmp-select',e=>{if(e.placePrediction)handle(e.placePrediction.toPlace())});
+ el.addEventListener('gmp-placeselect',e=>{if(e.place)handle(e.place)});
+}
+
+// ---------- 現在地 ----------
+function startGps(){
+ if(!navigator.geolocation){toast('この端末では位置情報が使えません');return}
+ navigator.geolocation.watchPosition(p=>{
+  S.me={lat:p.coords.latitude,lng:p.coords.longitude};
+  if(ST.gps[0]!=='✅'){setSt('gps',true,'取得できました（誤差 約'+Math.round(p.coords.accuracy)+'m）');autoCloseDiag()}
+  if(!S.meMarker){
+   S.meMarker=new google.maps.Marker({map:S.map,position:S.me,zIndex:9,icon:{path:google.maps.SymbolPath.CIRCLE,scale:8,fillColor:'#1a73e8',fillOpacity:1,strokeColor:'#fff',strokeWeight:3}});
+   S.acc=new google.maps.Circle({map:S.map,center:S.me,radius:p.coords.accuracy,strokeOpacity:0,fillColor:'#1a73e8',fillOpacity:.12,clickable:false});
+   if(!S.route)S.map.setCenter(S.me),S.map.setZoom(15);
+  }else{S.meMarker.setPosition(S.me);S.acc.setCenter(S.me);S.acc.setRadius(p.coords.accuracy)}
+  if(S.follow)S.map.panTo(S.me);
+  updateNav();
+ },e=>{
+  if(e.code===1)setSt('gps',false,'拒否されました。'+GPS_HELP);
+  else setSt('gps',false,'取得できません（'+(e.code===3?'時間切れ。屋外や窓際で再読み込みしてください':e.message)+'）');
+ },{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
+}
+function setFollow(v){S.follow=v;$('btnFollow').classList.toggle('pri',v);if(v&&S.me)S.map.panTo(S.me)}
+
+function setDest(loc,name){
+ S.dest=loc;S.destName=name;
+ if(!S.destMarker)S.destMarker=new google.maps.Marker({map:S.map,position:loc,label:{text:'G',color:'#fff',fontWeight:'700'}});
+ else S.destMarker.setPosition(loc);
+ setFollow(false);S.map.panTo(loc);
+ $('sumBig').textContent=name;$('sumSub').textContent='「ルート」を押すと原付2種向けルートを検索します';
+}
+
+// ---------- ルート検索（Valhalla / OSM） ----------
+function decode6(str){let i=0,lat=0,lng=0,out=[];while(i<str.length){for(const k of [0,1]){let r=0,s=0,b;do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5}while(b>=32);const d=(r&1)?~(r>>1):(r>>1);if(k===0)lat+=d;else lng+=d}out.push({lat:lat/1e6,lng:lng/1e6})}return out}
+
+async function valhalla(o,d,lang){
+ const q={locations:[{lat:o.lat,lon:o.lng},{lat:d.lat,lon:d.lng}],costing:'motor_scooter',
+  costing_options:{motor_scooter:{top_speed:Number(store.get('g2.speed',60))||60,use_primary:1,use_hills:0.5,use_ferry:0}},
+  directions_options:{units:'kilometers',language:lang},id:'g2'};
+ const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(q)));
+ const j=await r.json();
+ if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status));
+ return j;
+}
+
+async function findRoute(){
+ const o=S.originMode==='gps'?S.me:S.origin;
+ if(!o){toast(S.originMode==='gps'?'現在地がまだ取得できていません':'出発地を検索してください');return}
+ if(!S.dest){toast('目的地を検索してください（地図の長押しでも指定できます）');return}
+ $('sumBig').textContent='検索中…';$('sumSub').textContent='OpenStreetMapのデータで計算しています';
+ let j;
+ try{j=await valhalla(o,S.dest,'ja-JP')}catch(e){log('ルート(ja-JP): '+e.message);try{j=await valhalla(o,S.dest,'en-US')}catch(e2){$('sumBig').textContent='検索できませんでした';$('sumSub').textContent=e2.message;setSt('route',false,e2.message);return}}
+ setSt('route',true,'検索できました');
+ const leg=j.trip.legs[0];
+ const route={shape:decode6(leg.shape),maneuvers:leg.maneuvers.map(m=>({ins:m.instruction,roads:(m.street_names||[]).join(' / '),km:m.length,sec:m.time,b:m.begin_shape_index,e:m.end_shape_index,hw:!!m.highway,toll:!!m.toll,type:m.type})),
+  km:j.trip.summary.length,sec:j.trip.summary.time,dest:S.dest,destName:S.destName||'目的地',origin:o,at:Date.now()};
+ store.set('g2.lastRoute',route);
+ drawRoute(route,true);
+}
+
+function fmtTime(s){const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?`${h}時間${m}分`:`${m}分`}
+function fmtKm(k){return k<1?Math.round(k*1000)+' m':(k<10?k.toFixed(1):Math.round(k))+' km'}
+
+function drawRoute(route,fit){
+ S.route=route;
+ if(S.line){S.line.setMap(null);S.lineBg.setMap(null)}
+ S.lineBg=new google.maps.Polyline({map:S.map,path:route.shape,strokeColor:'#ffffff',strokeWeight:9,strokeOpacity:.9});
+ S.line=new google.maps.Polyline({map:S.map,path:route.shape,strokeColor:'#1d4e9e',strokeWeight:5});
+ if(!S.destMarker&&route.dest)setDest(route.dest,route.destName);
+ if(fit){const b=new google.maps.LatLngBounds();route.shape.forEach(p=>b.extend(p));S.map.fitBounds(b,{top:150,bottom:140,left:20,right:20});setFollow(false)}
+ $('sumBig').textContent=`${fmtKm(route.km)}・${fmtTime(route.sec)}`;
+ $('sumSub').textContent=`→ ${route.destName}（最高${store.get('g2.speed',60)}km/hで計算）`;
+ const bad=route.maneuvers.filter(m=>m.hw||m.toll);
+ const c=$('check');c.classList.remove('hide');
+ if(bad.length){c.className='ng';c.textContent=`注意：高速・有料扱いの区間が${bad.length}か所あります（緑の番号）。現地の標識を必ず確認してください。`}
+ else{c.className='ok';c.textContent='自動車専用道路・高速・有料道路は含まれていません（OSMデータ上）。現地では標識を優先してください。'}
+ $('steps').innerHTML=route.maneuvers.map((m,i)=>`<li><span class="n${m.hw||m.toll?' hw':''}">${i+1}</span><div><div class="ins">${esc(m.ins)}</div>${m.roads?`<div class="rd">${esc(m.roads)}</div>`:''}<button data-sv="${i}">景色を見る</button></div><span class="km">${m.km?fmtKm(m.km):''}</span></li>`).join('');
+ $('sheet').classList.remove('min');
+ updateNav();
+}
+
+// ---------- 走行中の案内 ----------
+function dist(a,b){const R=6371000,t=Math.PI/180,dLa=(b.lat-a.lat)*t,dLo=(b.lng-a.lng)*t;const x=Math.sin(dLa/2)**2+Math.cos(a.lat*t)*Math.cos(b.lat*t)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function heading(a,b){const t=Math.PI/180,y=Math.sin((b.lng-a.lng)*t)*Math.cos(b.lat*t),x=Math.cos(a.lat*t)*Math.sin(b.lat*t)-Math.sin(a.lat*t)*Math.cos(b.lat*t)*Math.cos((b.lng-a.lng)*t);return (Math.atan2(y,x)/t+360)%360}
+
+function updateNav(){
+ const r=S.route,bn=$('banner');
+ if(!r||!S.me){bn.classList.add('hide');return}
+ let best=1e12,idx=0;
+ for(let i=0;i<r.shape.length;i++){const d=dist(S.me,r.shape[i]);if(d<best){best=d;idx=i}}
+ bn.style.top=($('top').offsetHeight+8)+'px';
+ bn.classList.remove('hide');
+ if(best>2000){bn.classList.add('hide');return}
+ if(best>80){bn.classList.add('off');$('bnDist').textContent='!';$('bnText').textContent='ルートから外れています。「ルート」で再検索できます';return}
+ bn.classList.remove('off');
+ const next=r.maneuvers.find(m=>m.b>idx)||r.maneuvers[r.maneuvers.length-1];
+ let d=0;for(let i=idx;i<next.b&&i<r.shape.length-1;i++)d+=dist(r.shape[i],r.shape[i+1]);
+ $('bnDist').textContent=fmtKm(d/1000);$('bnText').textContent=next.ins+(next.roads?`（${next.roads}）`:'');
+}
+
+// ---------- ストリートビュー ----------
+async function openSV(i){
+ const r=S.route,m=r.maneuvers[i];
+ const at=r.shape[Math.min(m.b,r.shape.length-1)],ahead=r.shape[Math.min(m.b+3,r.shape.length-1)];
+ const before=r.shape[Math.max(m.b-3,0)];
+ const head=heading(before,at===before?ahead:at);
+ const svc=new google.maps.StreetViewService();
+ try{
+  const {data}=await svc.getPanorama({location:at,radius:80,source:google.maps.StreetViewSource.OUTDOOR});
+  $('sv').classList.remove('hide');$('svText').textContent=`${i+1}. ${m.ins}`;
+  if(!S.sv)S.sv=new google.maps.StreetViewPanorama($('svPano'),{addressControl:false,fullscreenControl:false,motionTracking:false});
+  S.sv.setPano(data.location.pano);S.sv.setPov({heading:head,pitch:0});S.sv.setZoom(0);S.sv.setVisible(true);
+ }catch(e){toast('この地点にはストリートビューがありません')}
+}
+
+// ---------- 設定 ----------
+function openKey(){$('keyInput').value=store.get('g2.key','');$('spdInput').value=store.get('g2.speed',60);$('keyModal').classList.remove('hide')}
+$('keySave').addEventListener('click',()=>{
+ const k=$('keyInput').value.trim(),sp=Math.min(60,Math.max(30,Number($('spdInput').value)||60));
+ const changed=k!==store.get('g2.key','');
+ store.set('g2.key',k);store.set('g2.speed',sp);$('keyModal').classList.add('hide');
+ if(changed)location.reload();else toast('保存しました。次のルート検索から反映されます');
+});
+$('keyCancel').addEventListener('click',()=>$('keyModal').classList.add('hide'));
+$('btnSettings').addEventListener('click',openKey);
+$('btnRoute').addEventListener('click',findRoute);
+$('btnFollow').addEventListener('click',()=>setFollow(!S.follow));
+$('grab').addEventListener('click',()=>$('sheet').classList.toggle('min'));
+$('btnOriginMode').addEventListener('click',()=>{
+ S.originMode=S.originMode==='gps'?'search':'gps';
+ $('originFixed').classList.toggle('hide',S.originMode!=='gps');$('originPac').classList.toggle('hide',S.originMode==='gps');
+ $('btnOriginMode').textContent=S.originMode==='gps'?'検索':'現在地';
+});
+$('steps').addEventListener('click',e=>{
+ const b=e.target.closest('[data-sv]');
+ if(b){openSV(Number(b.dataset.sv));return}
+ const li=e.target.closest('li');if(!li||!S.route)return;
+ const i=[...li.parentNode.children].indexOf(li),p=S.route.shape[S.route.maneuvers[i].b];
+ setFollow(false);S.map.panTo(p);S.map.setZoom(17);
+ if(!S.stepMarker)S.stepMarker=new google.maps.Marker({map:S.map,position:p,icon:{path:google.maps.SymbolPath.CIRCLE,scale:7,fillColor:'#f2c230',fillOpacity:1,strokeColor:'#101820',strokeWeight:2}});
+ else S.stepMarker.setPosition(p);
+});
+$('diagClose').addEventListener('click',()=>$('diag').classList.add('hide'));
+$('diagKey').addEventListener('click',openKey);
+$('diagCopy').addEventListener('click',async()=>{
+ const txt=Object.keys(ST).map(k=>`${ST[k][0]} ${STN[k]}: ${ST[k][1]}`).join('\n')+'\nURL: '+location.href+'\n'+navigator.userAgent+'\n'+logs.join('\n');
+ try{await navigator.clipboard.writeText(txt);toast('コピーしました。チャットに貼り付けてください')}catch(e){toast('コピーできませんでした。画面のスクリーンショットを送ってください')}
+});
+$('btnSettings').addEventListener('dblclick',()=>$('diag').classList.remove('hide'));
+$('svClose').addEventListener('click',()=>{$('sv').classList.add('hide');if(S.sv)S.sv.setVisible(false)});
+setFollow(true);
+init();
+}
+</script>
+</body>
+</html>
